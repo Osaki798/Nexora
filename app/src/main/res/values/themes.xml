@@ -1,0 +1,13 @@
+<resources>
+    <style name="NexoraTheme"
+        parent="android:style/Theme.Material.NoActionBar">
+
+        <item name="android:windowBackground">#07070D</item>
+        <item name="android:statusBarColor">#07070D</item>
+        <item name="android:navigationBarColor">#07070D</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#9B63FF</item>
+
+    </style>
+</resources>
