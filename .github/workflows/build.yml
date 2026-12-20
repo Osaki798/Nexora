@@ -748,4 +748,3 @@ jobs:
           path: NEXORA-v0.1.apk
           if-no-files-found: error
           retention-days: 30
-</details>
