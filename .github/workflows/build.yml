@@ -1,0 +1,751 @@
+name: Build NEXORA APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/nexora/booster
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "Nexora"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.nexora.booster'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.nexora.booster'
+                  minSdk 29
+                  targetSdk 35
+                  versionCode 1
+                  versionName "0.1"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="NEXORA"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/nexora/booster/MainActivity.java <<'EOF'
+          package com.nexora.booster;
+
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.os.*;
+          import android.provider.Settings;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+
+              private final int BG = Color.parseColor("#080810");
+              private final int CARD = Color.parseColor("#171625");
+              private final int PURPLE = Color.parseColor("#955CFF");
+              private final int CYAN = Color.parseColor("#55E9FF");
+              private final int MUTED = Color.parseColor("#AAA8C0");
+
+              private LinearLayout root, games;
+              private TextView ram, temp, battery, hz, status;
+              private ProgressBar memoryBar;
+
+              private final Handler handler =
+                  new Handler(Looper.getMainLooper());
+
+              private SharedPreferences prefs;
+              private String selected;
+
+              private int dp(int n) {
+                  return Math.round(n *
+                      getResources().getDisplayMetrics().density);
+              }
+
+              private GradientDrawable shape(int color, int radius) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color);
+                  d.setCornerRadius(dp(radius));
+                  return d;
+              }
+
+              private TextView text(String value, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextColor(color);
+                  t.setTextSize(size);
+                  t.setPadding(0, dp(5), 0, dp(5));
+                  return t;
+              }
+
+              private void add(View view, int top) {
+                  LinearLayout.LayoutParams p =
+                      new LinearLayout.LayoutParams(
+                          -1, -2
+                      );
+                  p.topMargin = dp(top);
+                  root.addView(view, p);
+              }
+
+              private Button button(String title, int color) {
+                  Button b = new Button(this);
+                  b.setText(title);
+                  b.setTextColor(Color.WHITE);
+                  b.setTextSize(15);
+                  b.setAllCaps(false);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setBackground(shape(color, 18));
+                  b.setMinimumHeight(dp(58));
+                  b.setPadding(dp(12), dp(12), dp(12), dp(12));
+                  return b;
+              }
+
+              private LinearLayout card() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  c.setPadding(dp(18), dp(16), dp(18), dp(16));
+                  c.setBackground(shape(CARD, 22));
+                  return c;
+              }
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  prefs = getSharedPreferences("nexora", MODE_PRIVATE);
+                  selected = prefs.getString("selected", null);
+
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(BG);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(BG);
+                  scroll.setFitsSystemWindows(true);
+
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(20), dp(24), dp(20), dp(36));
+
+                  scroll.addView(root);
+                  setContentView(scroll);
+
+                  TextView logo = text("⚡ NEXORA", 31, Color.WHITE);
+                  logo.setTypeface(Typeface.DEFAULT_BOLD);
+                  add(logo, 0);
+
+                  add(text("GAME BOOSTER   /   BETA 0.1",
+                      12, PURPLE), 0);
+
+                  LinearLayout monitor = card();
+
+                  monitor.addView(text(
+                      "МОНИТОР СИСТЕМЫ", 13, MUTED));
+
+                  ram = text("RAM", 20, Color.WHITE);
+                  monitor.addView(ram);
+
+                  memoryBar = new ProgressBar(
+                      this, null,
+                      android.R.attr.progressBarStyleHorizontal
+                  );
+
+                  memoryBar.setMax(100);
+                  memoryBar.setProgressTintList(
+                      android.content.res.ColorStateList.valueOf(PURPLE)
+                  );
+
+                  monitor.addView(memoryBar,
+                      new LinearLayout.LayoutParams(-1, dp(12)));
+
+                  temp = text("", 16, CYAN);
+                  battery = text("", 16, CYAN);
+                  hz = text("", 16, CYAN);
+
+                  monitor.addView(temp);
+                  monitor.addView(battery);
+                  monitor.addView(hz);
+
+                  add(monitor, 20);
+
+                  status = text("Выбери игру для запуска", 15, MUTED);
+                  status.setGravity(Gravity.CENTER);
+                  add(status, 14);
+
+                  Button boost = button("⚡ BOOST & PLAY", PURPLE);
+
+                  GradientDrawable gradient = new GradientDrawable(
+                      GradientDrawable.Orientation.LEFT_RIGHT,
+                      new int[]{
+                          Color.parseColor("#6635DD"),
+                          Color.parseColor("#A44AFF")
+                      }
+                  );
+
+                  gradient.setCornerRadius(dp(24));
+                  boost.setBackground(gradient);
+                  boost.setMinimumHeight(dp(85));
+                  boost.setTextSize(21);
+                  boost.setOnClickListener(v -> boost());
+
+                  add(boost, 8);
+
+                  TextView title = text("Мои игры", 22, Color.WHITE);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  add(title, 22);
+
+                  Button addGame = button(
+                      "＋  Добавить игру", CARD
+                  );
+
+                  addGame.setOnClickListener(v -> picker());
+                  add(addGame, 10);
+
+                  games = new LinearLayout(this);
+                  games.setOrientation(LinearLayout.VERTICAL);
+                  add(games, 8);
+
+                  add(text("Инструменты", 21, Color.WHITE), 24);
+
+                  Button clean = button(
+                      "🧹  Управление хранилищем", CARD
+                  );
+
+                  clean.setOnClickListener(v ->
+                      openSettings(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+                  );
+
+                  add(clean, 10);
+
+                  Button apps = button(
+                      "Управление приложениями", CARD
+                  );
+
+                  apps.setOnClickListener(v ->
+                      openSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)
+                  );
+
+                  add(apps, 10);
+
+                  Button power = button(
+                      "Настройки энергосбережения", CARD
+                  );
+
+                  power.setOnClickListener(v ->
+                      openSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+                  );
+
+                  add(power, 10);
+
+                  Button display = button(
+                      "Настройки дисплея", CARD
+                  );
+
+                  display.setOnClickListener(v ->
+                      openSettings(Settings.ACTION_DISPLAY_SETTINGS)
+                  );
+
+                  add(display, 10);
+
+                  Button dnd = button(
+                      "Режим «Не беспокоить»", CARD
+                  );
+
+                  dnd.setOnClickListener(v ->
+                      openSettings(
+                          "android.settings.ZEN_MODE_SETTINGS"
+                      )
+                  );
+
+                  add(dnd, 10);
+
+                  TextView footer = text(
+                      "NEXORA  •  0.1 BETA\nБез рекламы • Без Root",
+                      12, MUTED
+                  );
+                  footer.setGravity(Gravity.CENTER);
+                  add(footer, 25);
+
+                  refreshGames();
+              }
+
+              private void updateMonitor() {
+                  ActivityManager am =
+                      (ActivityManager)getSystemService(ACTIVITY_SERVICE);
+
+                  ActivityManager.MemoryInfo info =
+                      new ActivityManager.MemoryInfo();
+
+                  am.getMemoryInfo(info);
+
+                  double gb = 1073741824.0;
+                  double free = info.availMem / gb;
+                  double total = info.totalMem / gb;
+                  double used = total - free;
+
+                  int percent = total > 0
+                      ? (int)(used / total * 100) : 0;
+
+                  ram.setText(String.format(
+                      Locale.getDefault(),
+                      "RAM  %.1f / %.1f ГБ  •  %d%%",
+                      used, total, percent
+                  ));
+
+                  memoryBar.setProgress(percent);
+
+                  Intent b = registerReceiver(
+                      null,
+                      new IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                  );
+
+                  if (b != null) {
+                      int rawTemp = b.getIntExtra(
+                          BatteryManager.EXTRA_TEMPERATURE,
+                          Integer.MIN_VALUE
+                      );
+
+                      int level = b.getIntExtra(
+                          BatteryManager.EXTRA_LEVEL, -1
+                      );
+
+                      int scale = b.getIntExtra(
+                          BatteryManager.EXTRA_SCALE, 100
+                      );
+
+                      if (rawTemp != Integer.MIN_VALUE) {
+                          float t = rawTemp / 10f;
+                          temp.setText(
+                              "Температура батареи: " + t + " °C"
+                          );
+
+                          temp.setTextColor(t >= 43
+                              ? Color.parseColor("#FF695F") : CYAN);
+                      } else {
+                          temp.setText("Температура: недоступна");
+                      }
+
+                      battery.setText(
+                          level >= 0 && scale > 0
+                          ? "Заряд: " + (level * 100 / scale) + "%"
+                          : "Заряд: недоступен"
+                      );
+                  }
+
+                  float refresh = getWindowManager()
+                      .getDefaultDisplay().getRefreshRate();
+
+                  hz.setText(
+                      "Частота дисплея: " +
+                      Math.round(refresh) + " Гц"
+                  );
+              }
+
+              private final Runnable monitorTask = new Runnable() {
+                  @Override
+                  public void run() {
+                      updateMonitor();
+                      handler.postDelayed(this, 2000);
+                  }
+              };
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  handler.removeCallbacks(monitorTask);
+                  handler.post(monitorTask);
+                  refreshGames();
+              }
+
+              @Override
+              protected void onPause() {
+                  handler.removeCallbacks(monitorTask);
+                  super.onPause();
+              }
+
+              private Set<String> getGames() {
+                  return new HashSet<>(
+                      prefs.getStringSet("games", new HashSet<>())
+                  );
+              }
+
+              private String label(String pkg) {
+                  try {
+                      PackageManager pm = getPackageManager();
+                      return pm.getApplicationLabel(
+                          pm.getApplicationInfo(pkg, 0)
+                      ).toString();
+                  } catch (Exception e) {
+                      return pkg;
+                  }
+              }
+
+              private void picker() {
+                  PackageManager pm = getPackageManager();
+
+                  Intent intent = new Intent(Intent.ACTION_MAIN);
+                  intent.addCategory(Intent.CATEGORY_LAUNCHER);
+
+                  List<ResolveInfo> apps =
+                      pm.queryIntentActivities(intent, 0);
+
+                  apps.sort(new ResolveInfo.DisplayNameComparator(pm));
+
+                  ArrayList<String> names = new ArrayList<>();
+                  ArrayList<String> packages = new ArrayList<>();
+
+                  for (ResolveInfo app : apps) {
+                      String pkg = app.activityInfo.packageName;
+
+                      if (pkg.equals(getPackageName())
+                          || packages.contains(pkg)) {
+                          continue;
+                      }
+
+                      names.add(app.loadLabel(pm).toString());
+                      packages.add(pkg);
+                  }
+
+                  new AlertDialog.Builder(this)
+                      .setTitle("Выбери игру")
+                      .setItems(
+                          names.toArray(new String[0]),
+                          (dialog, which) -> {
+                              String pkg = packages.get(which);
+
+                              Set<String> saved = getGames();
+                              saved.add(pkg);
+
+                              selected = pkg;
+
+                              prefs.edit()
+                                  .putStringSet("games", saved)
+                                  .putString("selected", selected)
+                                  .apply();
+
+                              refreshGames();
+                          }
+                      )
+                      .setNegativeButton("Отмена", null)
+                      .show();
+              }
+
+              private void refreshGames() {
+                  if (games == null) return;
+
+                  games.removeAllViews();
+
+                  ArrayList<String> list =
+                      new ArrayList<>(getGames());
+
+                  list.sort((a, b) ->
+                      label(a).compareToIgnoreCase(label(b))
+                  );
+
+                  if (list.isEmpty()) {
+                      games.addView(text(
+                          "Добавь первую игру в библиотеку.",
+                          14, MUTED
+                      ));
+                  }
+
+                  for (String pkg : list) {
+                      LinearLayout row = new LinearLayout(this);
+                      row.setGravity(Gravity.CENTER_VERTICAL);
+                      row.setOrientation(LinearLayout.HORIZONTAL);
+
+                      row.setBackground(shape(
+                          pkg.equals(selected)
+                          ? Color.parseColor("#30234D")
+                          : CARD, 18
+                      ));
+
+                      row.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+                      ImageView icon = new ImageView(this);
+
+                      try {
+                          icon.setImageDrawable(
+                              getPackageManager()
+                                  .getApplicationIcon(pkg)
+                          );
+                      } catch (Exception ignored) {}
+
+                      row.addView(icon,
+                          new LinearLayout.LayoutParams(
+                              dp(44), dp(44)
+                          ));
+
+                      TextView name = text(label(pkg), 16, Color.WHITE);
+                      name.setPadding(dp(12), 0, dp(6), 0);
+
+                      row.addView(name,
+                          new LinearLayout.LayoutParams(0, -2, 1f));
+
+                      Button play = button("▶", PURPLE);
+                      play.setMinimumWidth(0);
+
+                      play.setOnClickListener(v -> {
+                          select(pkg);
+                          boost();
+                      });
+
+                      row.addView(play,
+                          new LinearLayout.LayoutParams(dp(52), dp(48)));
+
+                      row.setOnClickListener(v -> select(pkg));
+
+                      row.setOnLongClickListener(v -> {
+                          new AlertDialog.Builder(this)
+                              .setTitle("Убрать из библиотеки?")
+                              .setMessage(label(pkg))
+                              .setPositiveButton("Убрать", (d, w) -> {
+                                  Set<String> saved = getGames();
+                                  saved.remove(pkg);
+
+                                  if (pkg.equals(selected))
+                                      selected = null;
+
+                                  prefs.edit()
+                                      .putStringSet("games", saved)
+                                      .putString("selected", selected)
+                                      .apply();
+
+                                  refreshGames();
+                              })
+                              .setNegativeButton("Отмена", null)
+                              .show();
+
+                          return true;
+                      });
+
+                      LinearLayout.LayoutParams p =
+                          new LinearLayout.LayoutParams(-1, -2);
+
+                      p.topMargin = dp(9);
+                      games.addView(row, p);
+                  }
+
+                  status.setText(selected == null
+                      ? "Выбери игру для запуска"
+                      : "Выбрано: " + label(selected));
+              }
+
+              private void select(String pkg) {
+                  selected = pkg;
+
+                  prefs.edit()
+                      .putString("selected", pkg)
+                      .apply();
+
+                  refreshGames();
+              }
+
+              private void boost() {
+                  if (selected == null) {
+                      picker();
+                      return;
+                  }
+
+                  final String pkg = selected;
+
+                  updateMonitor();
+
+                  PowerManager power =
+                      (PowerManager)getSystemService(POWER_SERVICE);
+
+                  ActivityManager am =
+                      (ActivityManager)getSystemService(ACTIVITY_SERVICE);
+
+                  ActivityManager.MemoryInfo info =
+                      new ActivityManager.MemoryInfo();
+
+                  am.getMemoryInfo(info);
+
+                  String report = String.format(
+                      Locale.getDefault(),
+                      "Доступно RAM: %.1f ГБ\n",
+                      info.availMem / 1073741824.0
+                  );
+
+                  report += power.isPowerSaveMode()
+                      ? "Энергосбережение включено.\n"
+                      : "Энергосбережение выключено.\n";
+
+                  int thermal = power.getCurrentThermalStatus();
+
+                  if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
+                      report += "\nСильный нагрев устройства. "
+                          + "Рекомендуется дать телефону остыть.";
+                  } else if (
+                      thermal >= PowerManager.THERMAL_STATUS_MODERATE
+                  ) {
+                      report += "\nПовышенная тепловая нагрузка.";
+                  } else {
+                      report += "\nКритического нагрева не обнаружено.";
+                  }
+
+                  if (info.lowMemory) {
+                      report += "\nСистема сообщает о нехватке RAM.";
+                  }
+
+                  AlertDialog.Builder dialog =
+                      new AlertDialog.Builder(this)
+                          .setTitle("⚡ " + label(pkg))
+                          .setMessage(report)
+                          .setPositiveButton(
+                              "Запустить",
+                              (d, w) -> launch(pkg)
+                          )
+                          .setNegativeButton("Отмена", null);
+
+                  if (power.isPowerSaveMode()) {
+                      dialog.setNeutralButton(
+                          "Настройки питания",
+                          (d, w) -> openSettings(
+                              Settings.ACTION_BATTERY_SAVER_SETTINGS
+                          )
+                      );
+                  }
+
+                  dialog.show();
+              }
+
+              private void launch(String pkg) {
+                  Intent i = getPackageManager()
+                      .getLaunchIntentForPackage(pkg);
+
+                  if (i == null) {
+                      Toast.makeText(
+                          this,
+                          "Игра недоступна или удалена",
+                          Toast.LENGTH_LONG
+                      ).show();
+                      return;
+                  }
+
+                  try {
+                      startActivity(i);
+                  } catch (Exception e) {
+                      Toast.makeText(
+                          this,
+                          "Не удалось запустить игру",
+                          Toast.LENGTH_LONG
+                      ).show();
+                  }
+              }
+
+              private void openSettings(String action) {
+                  try {
+                      startActivity(new Intent(action));
+                  } catch (Exception e) {
+                      try {
+                          startActivity(
+                              new Intent(Settings.ACTION_SETTINGS)
+                          );
+                      } catch (Exception ignored) {}
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk NEXORA-v0.1.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXORA-Game-Booster
+          path: NEXORA-v0.1.apk
+          if-no-files-found: error
+          retention-days: 30
+</details>
